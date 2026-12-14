@@ -152,6 +152,7 @@ private:
     void txData(mbuf_t m);
 
     static int aic_newstate(struct ieee80211com *, enum ieee80211_state, int);
+    static int aic_bgscan(struct ieee80211com *);
     static void aic_start(struct _ifnet *);
     static IOReturn aic_start_task(OSObject *, void *, void *, void *, void *);
     static int aic_ioctl(struct _ifnet *, u_long, caddr_t);

@@ -440,6 +440,7 @@ void ItlAic::setupIC()
     strlcpy(ifp->if_xname, "aic0", sizeof(ifp->if_xname));
 
     ieee80211_ifattach(ifp, getController());
+    ic->ic_bgscan_start = aic_bgscan;
     ic->ic_set_key = aic_set_key;
     ic->ic_delete_key = aic_delete_key;
     com.sc_newstate = ic->ic_newstate;
@@ -784,6 +785,18 @@ int ItlAic::setControlPort(bool open)
     return err;
 }
 
+int ItlAic::aic_bgscan(struct ieee80211com *ic)
+{
+    ItlAic *that = fromIC(ic);
+    // Support WCL/cache background scans (needed to probe hidden networks and refresh Wi-Fi lists
+    // while connected), but refuse net80211 RSSI roam scans that expect softmac DEAUTH TX handling.
+    if (!(ic->ic_flags & IEEE80211_F_DISABLE_BG_AUTO_CONNECT))
+        return EBUSY;
+    if (that->fScanning)
+        return 0;
+    return that->startScan();
+}
+
 int ItlAic::aic_newstate(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
 {
     ItlAic *that = fromIC(ic);
@@ -1031,8 +1044,14 @@ void ItlAic::handleMsg(uint16_t id, const uint8_t *p, uint32_t plen)
     }
     case SCANU_START_CFM:
         fScanning = false;
-        if (ic->ic_state == IEEE80211_S_SCAN && (ic->ic_if.if_flags & IFF_RUNNING))
-            ieee80211_end_scan(&ic->ic_if);
+        if (ic->ic_if.if_flags & IFF_RUNNING) {
+            if (ic->ic_state == IEEE80211_S_SCAN) {
+                ieee80211_end_scan(&ic->ic_if);
+            } else if (ic->ic_state == IEEE80211_S_RUN && (ic->ic_flags & IEEE80211_F_BGSCAN)) {
+                ieee80211_end_scan(&ic->ic_if);
+                ic->ic_flags &= ~(IEEE80211_F_BGSCAN | IEEE80211_F_DISABLE_BG_AUTO_CONNECT);
+            }
+        }
         break;
     case SM_CONNECT_IND:
         onConnectInd(p, plen);
