@@ -25,6 +25,11 @@ IOService *AicUSBDeviceWrapper::probe(IOService *provider, SInt32 *score)
     IOUSBHostInterface *intf = OSDynamicCast(IOUSBHostInterface, provider);
     if (!intf || IOService::probe(provider, score) != this)
         return NULL;
+    // Reject non-WLAN interfaces (e.g. Bluetooth 0xe0/0x01/0x01 on interface 0 when Wi-Fi+BT
+    // firmware is loaded by AicLoader on 2604:0020; WLAN interface is always 0xff/0xff/0xff).
+    const StandardUSB::InterfaceDescriptor *desc = intf->getInterfaceDescriptor();
+    if (!desc || desc->bInterfaceClass != 0xff || desc->bInterfaceSubClass != 0xff || desc->bInterfaceProtocol != 0xff)
+        return NULL;
     if (!fHal) {
         fHal = new ItlAic;
         if (!fHal)
