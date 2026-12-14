@@ -77,10 +77,16 @@ bool ItlAic::openPipes()
     fDataIn = dataIn;
     IOLockUnlock(fPipeLock);
     fCmdTxBuf = fIntf->createIOBuffer(kIODirectionOut, kCmdBufSize);
-    fCmdRxBuf = fIntf->createIOBuffer(kIODirectionIn, kCmdBufSize);
+    if (fCmdIn)
+        fCmdRxBuf = fIntf->createIOBuffer(kIODirectionIn, kCmdBufSize);
     fDataTxBuf = fIntf->createIOBuffer(kIODirectionOut, kDataTxSize);
     fDataRxBuf = fIntf->createIOBuffer(kIODirectionIn, kDataRxSize);
-    return fCmdOut && fCmdIn && fDataOut && fDataIn && fCmdTxBuf && fCmdRxBuf && fDataTxBuf && fDataRxBuf;
+    // Wi-Fi-only 3-endpoint dongles (e.g. Tenda U11 Pro 2604:0020) omit EP 0x82 (cmdIn) and
+    // deliver command replies over EP 0x81 (dataIn); fall back to dataOut if EP 0x02 is absent.
+    bool hasCmdIn = !fCmdIn || fCmdRxBuf != nullptr;
+    AICLOG("pipes: dataOut=%d dataIn=%d cmdOut=%d cmdIn=%d",
+           fDataOut != nullptr, fDataIn != nullptr, fCmdOut != nullptr, fCmdIn != nullptr);
+    return fDataOut && fDataIn && fCmdTxBuf && hasCmdIn && fDataTxBuf && fDataRxBuf;
 }
 
 // Pipe pointers are only released under fPipeLock, so this is safe from any thread (unplug, bring-up).
@@ -307,7 +313,8 @@ int ItlAic::waitCfm(uint16_t cfmId, void *cfmOut, uint16_t cfmMax, uint32_t time
 int ItlAic::sendRawFrame(const uint8_t *frame, uint32_t len, uint16_t cfmId,
                          void *cfmOut, uint16_t cfmMax, uint32_t timeoutMs)
 {
-    if (len > kCmdBufSize || !fCmdOut || fStopping)
+    IOUSBHostPipe *outPipe = fCmdOut ? fCmdOut : fDataOut;
+    if (len > kCmdBufSize || !outPipe || fStopping)
         return EIO;
     IOLockLock(fCmdLock);
     memcpy(fCmdTxBuf->getBytesNoCopy(), frame, len);
@@ -315,7 +322,7 @@ int ItlAic::sendRawFrame(const uint8_t *frame, uint32_t len, uint16_t cfmId,
     fWaitId = cfmId;
     fWaitDone = false;
     IOLockUnlock(fCfmLock);
-    int err = usbWrite(fCmdOut, fCmdTxBuf, len) ? 0 : EIO;
+    int err = usbWrite(outPipe, fCmdTxBuf, len) ? 0 : EIO;
     if (!err && cfmId)
         err = waitCfm(cfmId, cfmOut, cfmMax, timeoutMs);
     IOLockLock(fCfmLock);
@@ -452,13 +459,18 @@ bool ItlAic::bringUp()
         shutdownTransport();
         return false;
     }
+    int expectedThreads = 0;
     for (int i = 0; i < 2; i++) {
+        bool isData = (i == 1);
+        if (!isData && !fCmdIn)
+            continue;
+        expectedThreads++;
         AicThreadArg *a = (AicThreadArg *)IOMalloc(sizeof(AicThreadArg));
         thread_t th;
         if (!a)
             break;
         a->self = this;
-        a->dataPipe = i == 1;
+        a->dataPipe = isData;
         OSIncrementAtomic(&fThreads);
         if (kernel_thread_start(rxThreadEntry, a, &th) != KERN_SUCCESS) {
             OSDecrementAtomic(&fThreads);
@@ -467,7 +479,7 @@ bool ItlAic::bringUp()
         }
         thread_deallocate(th);
     }
-    if (fThreads != 2 || fStopping || !firmwareInit()) {
+    if (fThreads != expectedThreads || fStopping || !firmwareInit()) {
         AICLOG("bring-up failed%s", fStopping ? " (device going away)" : "");
         shutdownTransport();
         return false;

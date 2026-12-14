@@ -69,7 +69,8 @@ bool AicUSBDeviceWrapper::start(IOService *provider)
         return false;
     }
     thread_deallocate(th);
-    IOLog("AIC8800: USB interface 2 open, bringing up firmware\n");
+    IOLog("AIC8800: USB interface %u open, bringing up firmware\n",
+          fIntf->getInterfaceDescriptor() ? fIntf->getInterfaceDescriptor()->bInterfaceNumber : 0xff);
     return true;
 }
 

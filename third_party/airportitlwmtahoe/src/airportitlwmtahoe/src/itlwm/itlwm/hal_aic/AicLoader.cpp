@@ -57,10 +57,16 @@ bool AicLoader::start(IOService *provider)
         return false;
     }
     fIntf->retain();
-    fMassStorage = fIntf->getDevice()->getDeviceDescriptor()->idProduct == 0x5721;
-    // mass storage: bulk 0x02 OUT / 0x82 IN; bootloader: bulk 0x01 OUT / 0x82 IN
+    uint16_t pid = fIntf->getDevice()->getDeviceDescriptor()->idProduct;
+    fMassStorage = (pid == 0x5721 || pid == 0x5723 || pid == 0x5725 ||
+                    pid == 0x5726 || pid == 0x5727 || pid == 0x572a || pid == 0x5730);
+    // mass storage: bulk 0x02 OUT / 0x82 IN (fallback 0x01/0x81); bootloader: bulk 0x01 OUT / 0x82 IN
     fOut = fIntf->copyPipe(fMassStorage ? 0x02 : 0x01);
+    if (fMassStorage && !fOut)
+        fOut = fIntf->copyPipe(0x01);
     fIn = fIntf->copyPipe(0x82);
+    if (fMassStorage && !fIn)
+        fIn = fIntf->copyPipe(0x81);
     fTx = fIntf->createIOBuffer(kIODirectionOut, kBuf);
     fRx = fIntf->createIOBuffer(kIODirectionIn, kBuf);
     thread_t th;
